@@ -1,0 +1,238 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Content Management Models
+model ContentPack {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  version     String   // Semantic versioning (e.g., "1.0.0")
+  status      ContentStatus @default(DRAFT)
+  category    String?
+  tags        String[] // JSON array
+  metadata    Json?    // Additional metadata as JSON
+
+  // Versioning & Audit
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  publishedAt DateTime?
+  createdBy   String?  // User ID who created
+  updatedBy   String?  // User ID who last updated
+
+  // Relations
+  lessons     Lesson[]
+  
+  @@map("content_packs")
+  @@index([status])
+  @@index([category])
+  @@index([updatedAt])
+}
+
+model Lesson {
+  id               String @id @default(cuid())
+  title            String
+  description      String?
+  order            Int    @default(1)
+  estimatedMinutes Int?
+  tags             String[] // JSON array
+
+  // Relations
+  contentPackId    String
+  contentPack      ContentPack @relation(fields: [contentPackId], references: [id], onDelete: Cascade)
+  questions        Question[]
+
+  // Audit
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  @@map("lessons")
+  @@index([contentPackId])
+  @@index([order])
+}
+
+model Question {
+  id          String      @id @default(cuid())
+  type        QuestionType
+  prompt      String
+  answer      Json        // String or String[] stored as JSON
+  options     String[]    // For MCQ, stored as JSON array
+  explanation String?
+  difficulty  Difficulty  @default(MEDIUM)
+  tags        String[]    // JSON array
+
+  // Relations
+  lessonId    String
+  lesson      Lesson      @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  // User Progress Relations
+  masteredBy  UserProgress[] @relation("MasteredQuestions")
+
+  // Audit
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  @@map("questions")
+  @@index([lessonId])
+  @@index([type])
+  @@index([difficulty])
+}
+
+// User Management Models
+model User {
+  id          String   @id @default(cuid())
+  email       String   @unique
+  name        String
+  avatar      String?
+  role        UserRole @default(VIEWER)
+  
+  // Profile
+  bio         String?
+  company     String?
+  position    String?
+  
+  // Status
+  isActive    Boolean  @default(true)
+  lastLoginAt DateTime?
+  
+  // Relations
+  progress    UserProgress[]
+  activities  ActivityEvent[]
+  
+  // Audit
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("users")
+  @@index([email])
+  @@index([role])
+  @@index([isActive])
+}
+
+model UserProgress {
+  id         String @id @default(cuid())
+  userId     String
+  xp         Int    @default(0)
+  streakDays Int    @default(0)
+  
+  // Daily Lesson Tracking
+  lastPlayedAt           DateTime?
+  lastDailyLessonDate    String?   // ISO date string (YYYY-MM-DD)
+  currentDailyLessonId   String?   // Question ID
+  dailyLessonCompleted   Boolean   @default(false)
+  
+  // Relations
+  user                   User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  masteredQuestions      Question[] @relation("MasteredQuestions")
+  
+  // Audit
+  createdAt              DateTime   @default(now())
+  updatedAt              DateTime   @updatedAt
+
+  @@unique([userId]) // One progress record per user
+  @@map("user_progress")
+  @@index([userId])
+  @@index([xp])
+  @@index([streakDays])
+}
+
+model ActivityEvent {
+  id          String       @id @default(cuid())
+  userId      String
+  type        ActivityType
+  title       String
+  description String?
+  metadata    Json?        // Additional data as JSON
+  points      Int?         // XP gained from this activity
+  
+  // Relations
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  // Audit
+  createdAt   DateTime     @default(now())
+
+  @@map("activity_events")
+  @@index([userId])
+  @@index([type])
+  @@index([createdAt])
+}
+
+// System Models for Admin
+model SystemSettings {
+  id       String @id @default(cuid())
+  key      String @unique
+  value    Json
+  category String?
+  
+  // Audit
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("system_settings")
+  @@index([category])
+}
+
+model AuditLog {
+  id        String     @id @default(cuid())
+  userId    String?    // Nullable for system actions
+  action    String     // e.g., "CREATE", "UPDATE", "DELETE"
+  resource  String     // e.g., "ContentPack", "User"
+  resourceId String?   // ID of the affected resource
+  metadata  Json?      // Additional context
+  ipAddress String?
+  userAgent String?
+  
+  // Audit
+  createdAt DateTime   @default(now())
+
+  @@map("audit_logs")
+  @@index([userId])
+  @@index([action])
+  @@index([resource])
+  @@index([createdAt])
+}
+
+// Enums
+enum ContentStatus {
+  DRAFT
+  PUBLISHED
+  ARCHIVED
+}
+
+enum QuestionType {
+  MCQ        // Multiple Choice Question
+  TRUEFALSE  // True/False
+  CARDS      // Memory Cards
+  ORDER      // Order elements
+  MATCH      // Match elements
+}
+
+enum Difficulty {
+  EASY
+  MEDIUM
+  HARD
+}
+
+enum UserRole {
+  ADMIN      // Full system access
+  EDITOR     // Can create/edit content
+  VIEWER     // Read-only access
+}
+
+enum ActivityType {
+  LESSON_COMPLETED
+  QUESTION_MASTERED
+  DAILY_LESSON_COMPLETED
+  STREAK_ACHIEVED
+  XP_MILESTONE
+  CONTENT_IMPORTED
+  CONTENT_EXPORTED
+}

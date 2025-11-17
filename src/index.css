@@ -1,0 +1,25 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Global scroll padding for sticky header */
+html {
+  scroll-padding-top: 4rem; /* 64px - header height */
+}
+
+/* Safe area for iOS devices */
+@supports (padding-top: env(safe-area-inset-top)) {
+  html {
+    scroll-padding-top: calc(4rem + env(safe-area-inset-top));
+  }
+}
+
+/* Hide scrollbar but keep functionality */
+.no-scrollbar {
+  scrollbar-width: none; /* Firefox */
+  -ms-overflow-style: none; /* Internet Explorer 10+ */
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none; /* Safari and Chrome */
+}

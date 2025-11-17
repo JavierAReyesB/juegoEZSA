@@ -1,0 +1,791 @@
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Progress } from "@/components/ui/progress";
+import { AnimatePresence, motion } from "framer-motion";
+import { ChevronLeft, ChevronRight, Database, Layers, Loader2, Play, Settings, Sparkles, Trophy } from "lucide-react";
+import React, { useEffect, useMemo, useState } from "react";
+
+/**
+ * Duolingo‑style Training UI (Frontend‑only)
+ * -------------------------------------------------
+ * UI refresh: brighter gradients, glassmorphism, micro‑interactions
+ *
+ * Notes
+ * - DB still stubbed via LocalMockAdapter (localStorage)
+ * - New visual components: AccentButton, HeroHeader, LessonCard, CelebrateOverlay
+ */
+
+// -----------------------------
+// Domain types (minimal schema)
+// -----------------------------
+export type SkillTag = "ventas" | "soporte" | "compliance" | "producto" | "general";
+
+// Discriminated union for Question types with proper type safety
+export type CardQuestion = {
+  id: string;
+  type: "cards";
+  prompt: string;
+  pairs: { a: string; b: string }[];
+  explanation?: string;
+  tags?: SkillTag[];
+  difficulty?: 1 | 2 | 3 | 4 | 5;
+};
+
+export type MCQQuestion = {
+  id: string;
+  type: "mcq";
+  prompt: string;
+  options: string[];
+  answer: string;
+  explanation?: string;
+  tags?: SkillTag[];
+  difficulty?: 1 | 2 | 3 | 4 | 5;
+};
+
+export type TrueFalseQuestion = {
+  id: string;
+  type: "truefalse";
+  prompt: string;
+  answer: "true" | "false";
+  explanation?: string;
+  tags?: SkillTag[];
+  difficulty?: 1 | 2 | 3 | 4 | 5;
+};
+
+export type OrderQuestion = {
+  id: string;
+  type: "order";
+  prompt: string;
+  options: string[];
+  answer: string[];
+  explanation?: string;
+  tags?: SkillTag[];
+  difficulty?: 1 | 2 | 3 | 4 | 5;
+};
+
+export type MatchQuestion = {
+  id: string;
+  type: "match";
+  prompt: string;
+  options: string[];
+  answer: string[];
+  explanation?: string;
+  tags?: SkillTag[];
+  difficulty?: 1 | 2 | 3 | 4 | 5;
+};
+
+export type Question = CardQuestion | MCQQuestion | TrueFalseQuestion | OrderQuestion | MatchQuestion;
+
+export type Lesson = {
+  id: string;
+  title: string;
+  description?: string;
+  questions: Question[];
+  tags?: SkillTag[];
+  estMinutes?: number;
+};
+
+export type ContentPack = {
+  id: string;
+  name: string;
+  version: string;
+  lessons: Lesson[];
+  tags?: SkillTag[];
+};
+
+export type UserProgress = {
+  userId: string;
+  xp: number;
+  streakDays: number;
+  masteredQuestionIds: string[];
+  lastPlayedAt?: string;
+};
+
+// ---------------------------------
+// Data adapter (DB/API abstraction)
+// ---------------------------------
+interface DataAdapter {
+  loadContentPacks(): Promise<ContentPack[]>;
+  saveContentPacks?(packs: ContentPack[]): Promise<void>;
+  loadProgress(userId: string): Promise<UserProgress>;
+  saveProgress(progress: UserProgress): Promise<void>;
+}
+
+// ------------------------------------------------------
+// Local storage mock adapter (default – replace later)
+// ------------------------------------------------------
+class LocalMockAdapter implements DataAdapter {
+  private KEY_CONTENT = "training.contentpacks.v2"; // force fresh demo content after UI refresh
+  private KEY_PROGRESS = (uid: string) => `training.progress.v1.${uid}`;
+
+  async loadContentPacks(): Promise<ContentPack[]> {
+    const raw = localStorage.getItem(this.KEY_CONTENT);
+    if (!raw) {
+      const seed: ContentPack[] = [DEMO_PACK];
+      localStorage.setItem(this.KEY_CONTENT, JSON.stringify(seed));
+      return seed;
+    }
+    return JSON.parse(raw);
+  }
+
+  async saveContentPacks(packs: ContentPack[]): Promise<void> {
+    localStorage.setItem(this.KEY_CONTENT, JSON.stringify(packs));
+  }
+
+  async loadProgress(userId: string): Promise<UserProgress> {
+    const raw = localStorage.getItem(this.KEY_PROGRESS(userId));
+    if (!raw) {
+      const init: UserProgress = { userId, xp: 0, streakDays: 0, masteredQuestionIds: [] };
+      localStorage.setItem(this.KEY_PROGRESS(userId), JSON.stringify(init));
+      return init;
+    }
+    return JSON.parse(raw);
+  }
+
+  async saveProgress(progress: UserProgress): Promise<void> {
+    localStorage.setItem(this.KEY_PROGRESS(progress.userId), JSON.stringify(progress));
+  }
+}
+
+// Switch adapter here ↓
+const adapter: DataAdapter = new LocalMockAdapter();
+
+// ----------------------------
+// Minimal demo content (seed)
+// ----------------------------
+const DEMO_PACK: ContentPack = {
+  id: "demo-001",
+  name: "Onboarding Básico",
+  version: "1.2.0",
+  tags: ["general"],
+  lessons: [
+    {
+      id: "l1",
+      title: "Seguridad e Higiene",
+      estMinutes: 10,
+      tags: ["compliance"],
+      description: "Conceptos básicos para el día a día en oficina y obra.",
+      questions: [
+        { id: "q1", type: "mcq", prompt: "¿Qué es el EPI?", options: ["Equipo de Protección Individual", "Estándar de Proceso Interno", "Entrega de Proyectos Inmediata"], answer: "Equipo de Protección Individual", explanation: "EPI = Equipo de Protección Individual." },
+        { id: "q2", type: "truefalse", prompt: "Está permitido comer en zonas de sustancias peligrosas si hay ventilación adecuada.", answer: "false", explanation: "Nunca debe comerse en zonas de sustancias peligrosas." },
+        { id: "q3", type: "order", prompt: "Ordena los pasos de una evacuación.", options: ["Cierra puertas si es seguro", "Dirígete al punto de encuentro", "Sigue la ruta señalizada", "Mantén la calma"], answer: ["Mantén la calma", "Sigue la ruta señalizada", "Cierra puertas si es seguro", "Dirígete al punto de encuentro"] },
+        { id: "q6", type: "mcq", prompt: "¿Cuándo debes reportar un casi-accidente?", options: ["Solo si hubo lesión", "Siempre, aunque no haya lesión", "Nunca"], answer: "Siempre, aunque no haya lesión", explanation: "Reportar casi-accidentes previene incidentes futuros." },
+        { id: "q7", type: "truefalse", prompt: "Los extintores deben estar señalizados y accesibles.", answer: "true" },
+      ],
+    },
+    {
+      id: "l2",
+      title: "Atención al Cliente",
+      estMinutes: 10,
+      tags: ["soporte"],
+      description: "Buenas prácticas de comunicación y empatía.",
+      questions: [
+        { id: "q4", type: "mcq", prompt: "Respuesta adecuada ante una queja:", options: ["Culpar al cliente", "Escuchar y proponer solución", "Ignorar"], answer: "Escuchar y proponer solución" },
+        { id: "q5", type: "match", prompt: "Relaciona la frase con su intención.", options: ["¿En qué puedo ayudarle?", "Comprendo cómo se siente", "Puedo ofrecerle alternativas"], answer: ["inicio", "empatía", "solución"] },
+        { id: "q8", type: "truefalse", prompt: "Es recomendable confirmar por escrito los acuerdos con el cliente.", answer: "true" },
+        { id: "q9", type: "mcq", prompt: "¿Qué tono es más adecuado en un primer contacto?", options: ["Formal y claro", "Informal y bromista", "Autoritario"], answer: "Formal y claro" },
+      ],
+    },
+    {
+      id: "l3",
+      title: "Producto: Términos clave (Cartas)",
+      estMinutes: 6,
+      tags: ["producto"],
+      description: "Empareja términos y definiciones del producto.",
+      questions: [
+        { id: "q10", type: "cards", prompt: "Empareja las cartas (término ↔ definición)", pairs: [
+          { a: "SLA", b: "Acuerdo de nivel de servicio" },
+          { a: "NPS", b: "Índice de recomendación del cliente" },
+          { a: "Backlog", b: "Lista priorizada de tareas pendientes" },
+          { a: "Churn", b: "Pérdida de clientes en un periodo" }
+        ] },
+      ],
+    },
+  ],
+};
+
+// ----------------------------
+// Quick smoke tests (console only)
+// ----------------------------
+function runSmokeTests() {
+  try {
+    console.assert(Array.isArray(DEMO_PACK.lessons) && DEMO_PACK.lessons.length >= 3, "Expected at least 3 lessons in DEMO_PACK");
+    const l3 = DEMO_PACK.lessons.find((l) => l.id === "l3");
+    console.assert(!!l3, "Lesson l3 should exist");
+    const q10 = l3?.questions[0];
+    console.assert(q10?.type === "cards" && ((q10 as CardQuestion)?.pairs?.length ?? 0) >= 1, "Cards question should have pairs");
+  } catch (e) {
+    console.warn("Smoke tests failed:", e);
+  }
+}
+runSmokeTests();
+
+// ----------------------------
+// Utility helpers
+// ----------------------------
+const cls = (...xs: Array<string | false | undefined>) => xs.filter(Boolean).join(" ");
+
+function AccentButton({ children, className = "", ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { children: React.ReactNode }) {
+  return (
+    <Button
+      {...props}
+      className={cls(
+        "bg-gradient-to-r from-brand-dark via-brand-turquoise to-brand-green text-white shadow-md hover:shadow-lg hover:brightness-110 transition-all",
+        className
+      )}
+    >
+      {children}
+    </Button>
+  );
+}
+
+// ----------------------------
+// Small UI atoms
+// ----------------------------
+function Stat({ label, value }: { label: string; value: string | number }) {
+  return (
+    <div className="p-3 sm:p-4 rounded-2xl border shadow-sm bg-white/70 backdrop-blur">
+      <div className="text-xs uppercase tracking-wide text-slate-500">{label}</div>
+      <div className="text-xl sm:text-2xl md:text-3xl font-extrabold bg-gradient-to-r from-brand-dark to-brand-turquoise bg-clip-text text-transparent">
+        {value}
+      </div>
+    </div>
+  );
+}
+
+function SectionTitle({ icon: Icon, title, subtitle }: { icon: any; title: string; subtitle?: string }) {
+  return (
+    <div className="flex items-center gap-3">
+      <div className="p-2 rounded-xl bg-white/80 backdrop-blur border shadow-sm"><Icon className="w-5 h-5" /></div>
+      <div>
+        <div className="text-lg font-semibold bg-gradient-to-r from-brand-dark to-brand-turquoise bg-clip-text text-transparent">{title}</div>
+        {subtitle && <div className="text-sm text-slate-500">{subtitle}</div>}
+      </div>
+    </div>
+  );
+}
+
+function Tag({ text }: { text: string }) {
+  return <span className="text-xs px-2 py-1 rounded-full bg-indigo-50 text-indigo-600 border border-indigo-100">{text}</span>;
+}
+
+// ----------------------------
+// Game engines (visual refresh)
+// ----------------------------
+function MCQGame({ question, onResult }: { question: MCQQuestion; onResult: (ok: boolean) => void }) {
+  const [picked, setPicked] = useState<string | null>(null);
+  return (
+    <Card className="p-4 bg-white/80 backdrop-blur border shadow-lg">
+      <div className="font-medium mb-3 text-slate-800">{question.prompt}</div>
+      <div className="grid gap-2">
+        {question.options.map((opt: string) => {
+          const correct = picked && opt === question.answer;
+          return (
+            <button
+              key={opt}
+              onClick={() => !picked && setPicked(opt)}
+              className={cls(
+                "w-full text-left px-4 py-3 rounded-xl border transition-all",
+                !picked && "hover:shadow-md hover:-translate-y-0.5",
+                picked ? (correct ? "bg-emerald-50 border-emerald-200" : "bg-rose-50 border-rose-200") : "bg-white/70 border-slate-200"
+              )}
+              disabled={!!picked}
+            >
+              {opt}
+            </button>
+          );
+        })}
+      </div>
+      {picked && (
+        <div className={cls("mt-3 text-sm", picked === question.answer ? "text-emerald-600" : "text-rose-600")}> 
+          {picked === question.answer ? "¡Correcto!" : "Respuesta incorrecta."} {question.explanation && <span className="text-slate-600">{question.explanation}</span>}
+        </div>
+      )}
+      <div className="mt-4 flex justify-end">
+        <AccentButton onClick={() => onResult(picked === question.answer)} disabled={!picked}>Continuar</AccentButton>
+      </div>
+    </Card>
+  );
+}
+
+function TrueFalseGame({ question, onResult }: { question: TrueFalseQuestion; onResult: (ok: boolean) => void }) {
+  return (
+    <Card className="p-4 bg-white/80 backdrop-blur border shadow-lg">
+      <div className="font-medium mb-3 text-slate-800">{question.prompt}</div>
+      <div className="flex gap-3">
+        <AccentButton onClick={() => onResult("true" === question.answer)}>Verdadero</AccentButton>
+        <Button className="border bg-white/70" variant="secondary" onClick={() => onResult("false" === question.answer)}>Falso</Button>
+      </div>
+      {question.explanation && <div className="mt-3 text-sm text-slate-600">{question.explanation}</div>}
+    </Card>
+  );
+}
+
+function OrderGame({ question, onResult }: { question: OrderQuestion; onResult: (ok: boolean) => void }) {
+  const [items, setItems] = useState<string[]>(() => question.options.slice());
+  const shuffleOnce = () => setItems((xs) => [...xs].sort(() => Math.random() - 0.5));
+  useEffect(() => { shuffleOnce(); }, []);
+
+  const move = (i: number, dir: -1 | 1) => {
+    setItems((xs) => {
+      const n = [...xs];
+      const j = i + dir;
+      if (j < 0 || j >= n.length) return n;
+      [n[i], n[j]] = [n[j], n[i]];
+      return n;
+    });
+  };
+
+  const correct = JSON.stringify(items) === JSON.stringify(question.answer);
+
+  return (
+    <Card className="p-4 bg-white/80 backdrop-blur border shadow-lg">
+      <div className="font-medium mb-3 text-slate-800">{question.prompt}</div>
+      <div className="space-y-2">
+        {items.map((it: string, i: number) => (
+          <div key={it} className="flex items-center justify-between p-2 rounded-xl bg-white border shadow-sm">
+            <span className="font-medium">{i + 1}. {it}</span>
+            <div className="flex gap-1">
+              <Button variant="secondary" size="icon" onClick={() => move(i, -1)}><ChevronLeft className="w-4 h-4"/></Button>
+              <Button variant="secondary" size="icon" onClick={() => move(i, +1)}><ChevronRight className="w-4 h-4"/></Button>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="mt-3 text-sm text-slate-600">{correct ? "Orden correcto" : "Ajusta el orden hasta que coincida"}</div>
+      <div className="mt-4 flex justify-end">
+        <AccentButton onClick={() => onResult(correct)} disabled={!correct}>Continuar</AccentButton>
+      </div>
+    </Card>
+  );
+}
+
+function MatchGame({ question, onResult }: { question: MatchQuestion; onResult: (ok: boolean) => void }) {
+  // options[i] must match answer[i] by index
+  const pairs = question.options.map((opt: string, i: number) => ({ left: opt, right: question.answer[i] }));
+  const [right, setRight] = useState<string[]>(() => pairs.map((p) => p.right).sort(() => Math.random() - 0.5));
+
+  const swap = (i: number, j: number) => setRight((xs) => { const n = [...xs]; [n[i], n[j]] = [n[j], n[i]]; return n; });
+  const correct = useMemo(() => right.every((r: string, i: number) => r === pairs[i].right), [right, pairs]);
+
+  return (
+    <Card className="p-4 bg-white/80 backdrop-blur border shadow-lg">
+      <div className="font-medium mb-3 text-slate-800">{question.prompt}</div>
+      <div className="grid grid-cols-2 gap-3">
+        <div className="space-y-2">
+          {pairs.map((p: { left: string; right: string }) => (
+            <div key={p.left} className="w-full px-3 py-2 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-700 font-medium">{p.left}</div>
+          ))}
+        </div>
+        <div className="space-y-2">
+          {right.map((r: string, i: number) => (
+            <div key={r} className="flex gap-2">
+              <Button className="flex-1 justify-start" variant="outline">{r}</Button>
+              <Button size="icon" variant="secondary" onClick={() => swap(i, Math.max(0, i - 1))}><ChevronLeft className="w-4 h-4"/></Button>
+              <Button size="icon" variant="secondary" onClick={() => swap(i, Math.min(right.length - 1, i + 1))}><ChevronRight className="w-4 h-4"/></Button>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div className="mt-3 text-sm text-slate-600">{correct ? "¡Todo emparejado!" : "Acomoda las tarjetas hasta que coincidan."}</div>
+      <div className="mt-4 flex justify-end">
+        <AccentButton onClick={() => onResult(correct)} disabled={!correct}>Continuar</AccentButton>
+      </div>
+    </Card>
+  );
+}
+
+function CardsGame({ question, onResult }: { question: CardQuestion; onResult: (ok: boolean) => void }) {
+  // Memory pairs game: flip cards and match pairs
+  const pairs = question.pairs.map((p: { a: string; b: string }, i: number) => ({ id: `p${i}`, a: p.a, b: p.b }));
+  const deck = useMemo(() => {
+    const cards = pairs.flatMap((p: { id: string; a: string; b: string }) => ([
+      { id: `${p.id}-a`, key: p.id, text: p.a },
+      { id: `${p.id}-b`, key: p.id, text: p.b },
+    ]));
+    for (let i = cards.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [cards[i], cards[j]] = [cards[j], cards[i]];
+    }
+    return cards;
+  }, [pairs]);
+
+  const [revealed, setRevealed] = useState<string[]>([]);
+  const [matched, setMatched] = useState<string[]>([]);
+  const [lock, setLock] = useState(false);
+
+  const click = (id: string) => {
+    if (lock || revealed.includes(id) || matched.includes(id)) return;
+    const next = [...revealed, id];
+    setRevealed(next);
+    if (next.length === 2) {
+      setLock(true);
+      const c1 = deck.find((c) => c.id === next[0])!;
+      const c2 = deck.find((c) => c.id === next[1])!;
+      const isMatch = c1.key === c2.key && c1.id !== c2.id;
+      setTimeout(() => {
+        if (isMatch) setMatched((m) => [...m, c1.id, c2.id]);
+        setRevealed([]);
+        setLock(false);
+      }, 420);
+    }
+  };
+
+  const allMatched = matched.length === deck.length && deck.length > 0;
+
+  return (
+    <div className="space-y-3">
+      <Card className="p-4 bg-white/80 backdrop-blur border shadow-lg">
+        <div className="font-medium mb-3 text-slate-800">{question.prompt}</div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
+          {deck.map((c: { id: string; key: string; text: string }) => {
+            const isUp = revealed.includes(c.id) || matched.includes(c.id);
+            return (
+              <motion.button
+                key={c.id}
+                onClick={() => click(c.id)}
+                className={cls(
+                  "h-16 sm:h-20 md:h-24 rounded-xl sm:rounded-2xl border shadow-sm flex items-center justify-center font-medium transition-all text-xs sm:text-sm",
+                  isUp ? "bg-white" : "bg-gradient-to-br from-brand-turquoise/20 via-brand-green/20 to-brand-dark/20"
+                )}
+                whileTap={{ scale: 0.98 }}
+              >
+                <AnimatePresence initial={false}>
+                  {isUp ? (
+                    <motion.span initial={{ rotateY: 90, opacity: 0 }} animate={{ rotateY: 0, opacity: 1 }} exit={{ rotateY: -90, opacity: 0 }} transition={{ duration: 0.18 }}>
+                      {c.text}
+                    </motion.span>
+                  ) : (
+                    <motion.span initial={{ opacity: 0.7 }} animate={{ opacity: 1 }} exit={{ opacity: 0.7 }}>
+                      🂠
+                    </motion.span>
+                  )}
+                </AnimatePresence>
+              </motion.button>
+            );
+          })}
+        </div>
+      </Card>
+      <div className="flex justify-end">
+        <AccentButton onClick={() => onResult(allMatched)} disabled={!allMatched}>Continuar</AccentButton>
+      </div>
+    </div>
+  );
+}
+
+// ----------------------------
+// Celebrate overlay when finishing a lesson
+// ----------------------------
+function CelebrateOverlay({ show, onDone }: { show: boolean; onDone: () => void }) {
+  useEffect(() => {
+    if (!show) return;
+    const t = setTimeout(onDone, 900);
+    return () => clearTimeout(t);
+  }, [show, onDone]);
+
+  if (!show) return null;
+  const bits = Array.from({ length: 18 }, (_, i) => i);
+  return (
+    <div className="fixed inset-0 z-50 pointer-events-none flex items-center justify-center">
+      <div className="absolute inset-0 backdrop-blur-sm bg-black/10" />
+      {bits.map((i) => (
+        <motion.div
+          key={i}
+          className="absolute w-2 h-2 rounded-full bg-gradient-to-br from-brand-dark via-brand-turquoise to-brand-green"
+          initial={{ opacity: 0, x: 0, y: 0 }}
+          animate={{ opacity: [0, 1, 0], x: (Math.random() - 0.5) * 400, y: (Math.random() - 0.5) * 300, scale: [1, 1.8, 1] }}
+          transition={{ duration: 0.9, ease: "easeOut" }}
+        />
+      ))}
+      <motion.div initial={{ scale: 0.9, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="px-5 py-3 rounded-2xl bg-white shadow-xl border text-xl font-bold">
+        ¡Lección completada!
+      </motion.div>
+    </div>
+  );
+}
+
+// ----------------------------
+// Lesson runner
+// ----------------------------
+function PlayLesson({ lesson, userId, onExit }: { lesson: Lesson; userId: string; onExit: () => void }) {
+  const [idx, setIdx] = useState(0);
+  const [score, setScore] = useState(0);
+  const [celebrate, setCelebrate] = useState(false);
+  const q = lesson.questions[idx];
+
+  const next = async (ok: boolean) => {
+    setScore((s) => s + (ok ? 1 : 0));
+    if (idx < lesson.questions.length - 1) setIdx(idx + 1);
+    else {
+      // Update progress locally (XP & mastered ids) then celebrate
+      const p = await adapter.loadProgress(userId);
+      const mastered = new Set(p.masteredQuestionIds);
+      lesson.questions.forEach((qq) => { if (qq.type !== "mcq" || ok) mastered.add(qq.id); });
+      p.masteredQuestionIds = Array.from(mastered);
+      p.xp += Math.max(1, score);
+      p.lastPlayedAt = new Date().toISOString();
+      await adapter.saveProgress(p);
+      setCelebrate(true);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <SectionTitle icon={Play} title={`Jugando: ${lesson.title}`} subtitle={`${idx + 1}/${lesson.questions.length}`} />
+      <Progress value={((idx + 1) / lesson.questions.length) * 100} />
+      <AnimatePresence mode="wait">
+        <motion.div key={q.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -10 }}>
+          {q.type === "mcq" && <MCQGame question={q as MCQQuestion} onResult={next} />}
+          {q.type === "truefalse" && <TrueFalseGame question={q as TrueFalseQuestion} onResult={next} />}
+          {q.type === "order" && <OrderGame question={q as OrderQuestion} onResult={next} />}
+          {q.type === "match" && <MatchGame question={q as MatchQuestion} onResult={next} />}
+          {q.type === "cards" && <CardsGame question={q as CardQuestion} onResult={next} />}
+        </motion.div>
+      </AnimatePresence>
+      <CelebrateOverlay show={celebrate} onDone={onExit} />
+    </div>
+  );
+}
+
+// ----------------------------
+// Admin: import/export content
+// ----------------------------
+function AdminPanel() {
+  const [packs, setPacks] = useState<ContentPack[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { adapter.loadContentPacks().then(setPacks); }, []);
+
+  const importJSON = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]; if (!file) return;
+    setBusy(true);
+    const text = await file.text();
+    const parsed: ContentPack[] = JSON.parse(text);
+    await adapter.saveContentPacks?.(parsed);
+    setPacks(parsed);
+    setBusy(false);
+  };
+
+  const exportJSON = async () => {
+    const data = JSON.stringify(packs, null, 2);
+    const blob = new Blob([data], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url; a.download = "contentpacks.json"; a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const resetDemo = async () => {
+    setBusy(true);
+    try {
+      localStorage.removeItem("training.contentpacks.v1");
+      localStorage.removeItem("training.contentpacks.v2");
+      const fresh = await adapter.loadContentPacks();
+      setPacks(fresh);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <SectionTitle icon={Database} title="Administración de Contenidos" subtitle="Importa/Exporta tu banco de lecciones (JSON)" />
+      <div className="flex flex-wrap items-center gap-3">
+        <Input type="file" accept="application/json" onChange={importJSON} />
+        <Button variant="secondary" onClick={exportJSON}>Exportar JSON</Button>
+        <Button variant="destructive" onClick={resetDemo}>Reiniciar demo</Button>
+        {busy && <Loader2 className="w-4 h-4 animate-spin"/>}
+      </div>
+      <div className="grid md:grid-cols-2 gap-3 sm:gap-4">
+        {packs?.map((p) => (
+          <Card key={p.id} className="p-4 bg-white/70 backdrop-blur border shadow">
+            <div className="font-semibold">{p.name} <span className="text-xs text-slate-500">v{p.version}</span></div>
+            <div className="text-sm text-slate-600">{p.lessons.length} lecciones</div>
+          </Card>
+        ))}
+      </div>
+      <div className="text-xs text-slate-500">Formato esperado: Array de ContentPack (id, name, version, lessons[] con questions[]).</div>
+    </div>
+  );
+}
+
+// ----------------------------
+// Dashboard + Learn views
+// ----------------------------
+function Dashboard({ userId }: { userId: string }) {
+  const [progress, setProgress] = useState<UserProgress | null>(null);
+  const [packs, setPacks] = useState<ContentPack[] | null>(null);
+  useEffect(() => { adapter.loadProgress(userId).then(setProgress); adapter.loadContentPacks().then(setPacks); }, [userId]);
+
+  const totalQuestions = packs?.reduce((acc, p) => acc + p.lessons.reduce((a, l) => a + l.questions.length, 0), 0) ?? 0;
+  const mastered = progress?.masteredQuestionIds.length ?? 0;
+  const pct = totalQuestions > 0 ? Math.round((mastered / totalQuestions) * 100) : 0;
+
+  return (
+    <div className="space-y-6">
+      <SectionTitle icon={Trophy} title="Panel" subtitle="Tu progreso de aprendizaje" />
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-3 sm:gap-4">
+        <div className="md:col-span-1 p-6 rounded-3xl border shadow-lg bg-white/80 backdrop-blur text-center">
+          <div className="text-xs uppercase text-slate-500">Progreso total</div>
+          <div className="mt-3 mx-auto w-40 h-40 rounded-full bg-[conic-gradient(var(--tw-gradient-stops))] from-brand-dark via-brand-turquoise to-brand-green p-[3px]">
+            <div className="w-full h-full rounded-full bg-white/90 flex items-center justify-center">
+              <div className="text-3xl font-extrabold bg-gradient-to-r from-brand-dark to-brand-turquoise bg-clip-text text-transparent">{pct}%</div>
+            </div>
+          </div>
+          <div className="text-xs text-slate-500 mt-2">{mastered}/{totalQuestions} preguntas</div>
+        </div>
+        <div className="md:col-span-3 grid grid-cols-3 gap-2 sm:gap-3">
+          <Stat label="XP" value={progress?.xp ?? 0} />
+          <Stat label="Racha (días)" value={progress?.streakDays ?? 0} />
+          <Stat label="Preguntas dominadas" value={mastered} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function LessonCard({ l, onPlay }: { l: Lesson; onPlay: (lesson: Lesson) => void }) {
+  return (
+    <motion.div whileHover={{ y: -4 }} className="h-full">
+      <Card className="p-6 h-full min-h-[280px] flex flex-col justify-between bg-white/80 backdrop-blur border shadow-lg hover:shadow-xl transition-shadow">
+        <div className="flex-1 flex flex-col">
+          <div className="text-lg font-semibold mb-2 text-slate-900 line-clamp-2">{l.title}</div>
+          <div className="text-sm text-slate-600 mb-3 line-clamp-3 flex-1">{l.description}</div>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 pt-2 border-t border-slate-100">
+            <span className="inline-flex items-center gap-1">
+              ⏱ {l.estMinutes ?? 5} min
+            </span>
+            <span>•</span>
+            <span>{l.questions.length} preguntas</span>
+            {l.tags?.slice(0, 2).map((t) => <Tag key={t} text={t} />)}
+          </div>
+        </div>
+        <div className="mt-4 pt-4 border-t border-slate-100">
+          <AccentButton onClick={() => onPlay(l)} className="w-full flex items-center justify-center gap-2">
+            <Play className="w-4 h-4"/> Jugar
+          </AccentButton>
+        </div>
+      </Card>
+    </motion.div>
+  );
+}
+
+function Learn({ onPlay }: { onPlay: (lesson: Lesson) => void }) {
+  const [packs, setPacks] = useState<ContentPack[] | null>(null);
+  useEffect(() => { adapter.loadContentPacks().then(setPacks); }, []);
+
+  return (
+    <div className="space-y-6">
+      <SectionTitle icon={Layers} title="Lecciones" subtitle="Selecciona un módulo para jugar" />
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-6">
+        {packs?.flatMap((p) => p.lessons.map((l) => (
+          <LessonCard key={l.id} l={l} onPlay={onPlay} />
+        )))}
+      </div>
+    </div>
+  );
+}
+
+// ----------------------------
+// Hero header & background
+// ----------------------------
+function BackgroundDecor() {
+  return (
+    <div className="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
+      <div className="absolute -top-24 -left-24 w-[420px] h-[420px] rounded-full blur-3xl opacity-30 bg-gradient-to-br from-brand-turquoise/40 via-brand-green/40 to-brand-dark/40"/>
+      <div className="absolute -bottom-24 -right-24 w-[420px] h-[420px] rounded-full blur-3xl opacity-30 bg-gradient-to-br from-pink-300 via-rose-300 to-orange-300"/>
+    </div>
+  );
+}
+
+function HeroHeader() {
+  return (
+    <div className="rounded-lg md:rounded-3xl border bg-white/70 backdrop-blur shadow-xl mx-3 sm:mx-0 p-3 sm:p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 sm:gap-0">
+      <div>
+        <div className="text-xs uppercase tracking-wide text-slate-500">Desarrollo · Formación</div>
+        <div className="text-xl sm:text-2xl md:text-3xl font-extrabold leading-tight bg-gradient-to-r from-brand-dark to-brand-turquoise bg-clip-text text-transparent">Aprende jugando, mejora cada día</div>
+      </div>
+      <div className="hidden sm:block">
+        <Sparkles className="w-8 h-8 sm:w-10 sm:h-10 text-brand-turquoise"/>
+      </div>
+    </div>
+  );
+}
+
+// ----------------------------
+// Root App (single‑file demo)
+// ----------------------------
+export default function App() {
+  const [tab, setTab] = useState<"dashboard" | "learn" | "admin" | "playing">("dashboard");
+  const [currentLesson, setCurrentLesson] = useState<Lesson | null>(null);
+  const userId = "demo-user"; // TODO: reemplazar con auth real
+
+  const startLesson = (lesson: Lesson) => { setCurrentLesson(lesson); setTab("playing"); };
+  const exitLesson = () => { setCurrentLesson(null); setTab("dashboard"); };
+
+  return (
+    <div className="min-h-screen bg-gradient-to-b from-slate-50 to-slate-100 px-0 py-3 sm:px-3 md:px-6">
+      <BackgroundDecor />
+      <div className="w-full min-w-0 max-w-none sm:max-w-screen-lg sm:mx-auto">
+        {/* Topbar */}
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 sm:gap-0 mb-3 sm:mb-6 rounded-lg md:rounded-3xl border bg-white/60 backdrop-blur mx-3 sm:mx-0 px-3 py-2 sm:px-4 sm:py-3 shadow-sm">
+          <div className="flex items-center gap-2">
+            <Sparkles className="w-4 h-4 sm:w-5 sm:h-5"/>
+            <div className="text-lg sm:text-xl font-bold">Formación Interactiva</div>
+            <div className="text-xs text-slate-500 ml-2 hidden sm:block"></div>
+          </div>
+          <div className="w-full mx-auto flex justify-center items-center overflow-x-auto gap-2 no-scrollbar snap-x snap-mandatory px-2">
+            {/* Panel Tab */}
+            <Button 
+              variant={tab === "dashboard" ? "default" : "secondary"} 
+              onClick={() => setTab("dashboard")} 
+              className="snap-start px-3 py-1.5 md:px-4 md:py-2 text-xs md:text-sm flex-none"
+              aria-label="Panel de control"
+            >
+              <Trophy className="w-3 h-3 md:w-4 md:h-4 mr-1 md:mr-2 flex-shrink-0"/>
+              <span className="hidden xs:inline">Panel</span>
+            </Button>
+            
+            {/* Lecciones Tab */}
+            <Button 
+              variant={tab === "learn" ? "default" : "secondary"} 
+              onClick={() => setTab("learn")} 
+              className="snap-start px-3 py-1.5 md:px-4 md:py-2 text-xs md:text-sm flex-none"
+              aria-label="Lecciones de formación"
+            >
+              <Layers className="w-3 h-3 md:w-4 md:h-4 mr-1 md:mr-2 flex-shrink-0"/>
+              <span className="hidden xxs:inline sm:hidden">Lecc.</span>
+              <span className="hidden sm:inline">Lecciones</span>
+            </Button>
+            
+            {/* Admin Tab */}
+            <Button 
+              variant={tab === "admin" ? "default" : "secondary"} 
+              onClick={() => setTab("admin")} 
+              className="snap-start px-3 py-1.5 md:px-4 md:py-2 text-xs md:text-sm flex-none"
+              aria-label="Administración"
+            >
+              <Settings className="w-3 h-3 md:w-4 md:h-4 mr-1 md:mr-2 flex-shrink-0"/>
+              <span className="hidden xs:inline">Admin</span>
+            </Button>
+          </div>
+        </div>
+
+        <HeroHeader />
+
+        {/* Content */}
+        <div className="space-y-3 sm:space-y-6 mt-3 sm:mt-6 px-3 sm:px-0">
+          {tab === "dashboard" && <Dashboard userId={userId} />}
+          {tab === "learn" && <Learn onPlay={startLesson} />}
+          {tab === "admin" && <AdminPanel />}
+          {tab === "playing" && currentLesson && <PlayLesson lesson={currentLesson} userId={userId} onExit={exitLesson} />}
+        </div>
+
+        {/* Footer */}
+        <div className="mt-6 sm:mt-10 text-center text-xs text-slate-400 px-3 sm:px-0">
+          © {new Date().getFullYear()} Desarrollo · Demo UI – lista para conectar a BD/APIs
+        </div>
+      </div>
+    </div>
+  );
+}
